@@ -2,6 +2,7 @@ FROM python:3.12-slim
 
 # Install system utilities needed for Playwright's dependencies
 RUN apt-get update && apt-get install -y \
+    libatomic1 \
     wget \
     gnupg \
     && rm -rf /var/lib/apt/lists/*

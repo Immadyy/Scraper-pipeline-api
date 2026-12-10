@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS scrape_jobs (
 
 
 async def create_db_pool(database_url: str) -> asyncpg.Pool:
-    pool = await asyncpg.create_pool(database_url)
+    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=5)
 
     async with pool.acquire() as connection:
         await connection.execute(CREATE_QUOTES_TABLE)

@@ -101,14 +101,19 @@ docker build -t quote-scraper .
 docker run --env-file .env -p 8000:8000 quote-scraper
 ```
 
-Run those commands from the `scraper-pipeline` directory. Render should use
-that directory as the Docker build root, with `Dockerfile` as its Dockerfile.
+## Deploy (free, database does not expire)
 
-## Render
+Use a free [Neon](https://neon.com) Postgres database and a Render web service
+(runtime: Docker, instance type: Free). Do not use Render's free Postgres: it is
+deleted after about 30 days.
 
-Create a PostgreSQL database and a web service from this repository. Add the database's internal connection string as the `DATABASE_URL` environment variable in the Render dashboard. Render provides `PORT` automatically; the application listens on it.
-Also set `SCRAPE_API_KEY` in Render to a long random secret. Keep the API key
-private and share it only with the authorized client.
+In Render, set these environment variables:
+
+- `DATABASE_URL`: the Neon connection string with connection pooling turned off.
+- `SCRAPE_API_KEY`: a long random secret. Share it only with authorized clients.
+
+Render provides `PORT` automatically. A free Render service sleeps after 15
+minutes without traffic, so the first request afterwards takes about a minute.
 
 Do not commit `.env`. Only `.env.example` belongs in the repository.
 

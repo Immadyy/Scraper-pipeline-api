@@ -1,10 +1,20 @@
 import os
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.environ["DATABASE_URL"]
+
+
+def _clean_database_url(url: str) -> str:
+    """Drop channel_binding: hosts such as Neon add it, but asyncpg rejects it."""
+    parts = urlsplit(url.strip())
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k != "channel_binding"]
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+DATABASE_URL = _clean_database_url(os.environ["DATABASE_URL"])
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 SCRAPE_PAGES = int(os.getenv("SCRAPE_PAGES", "5"))

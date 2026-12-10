@@ -53,7 +53,10 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    await database_is_ready(app.state.db_pool)
+    try:
+        await database_is_ready(app.state.db_pool)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database is unavailable.")
     return {"status": "ok"}
 
 

@@ -1,6 +1,33 @@
 # Quote Scraper API
 
-A FastAPI service that scrapes quotes with Playwright and stores them in PostgreSQL.
+[![CI](https://github.com/Immadyy/Scraper-pipeline-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Immadyy/Scraper-pipeline-api/actions/workflows/ci.yml)
+
+A FastAPI service that scrapes JavaScript-rendered pages with Playwright and stores the results in PostgreSQL.
+
+**Live demo:** https://scraper-pipeline-api.onrender.com/docs (free hosting, so the first request after a quiet spell takes about a minute)
+
+## Features
+
+- Background scrape jobs with progress tracking, resumed after a restart
+- Real browser rendering, with configurable CSS selectors and pagination
+- Duplicate-free storage and a paginated read API
+- API key on the write endpoint, and private network addresses blocked as targets
+- Automated tests against a real database and browser, run by GitHub Actions
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/health` | App and database status |
+| GET | `/api/quotes` | Stored quotes, paginated |
+| POST | `/api/scrape/quotes` | Start a scrape (needs `X-API-Key`) |
+| GET | `/api/scrape/jobs/{job_id}` | Job status and progress |
+
+## Design decisions
+
+- **One job at a time**, enforced with a PostgreSQL advisory lock, so concurrent requests cannot start two browsers on a 512 MB server.
+- **Progress saved after every page**, so a restart continues where it stopped.
+- **Uniqueness in the database**, so repeating a page never creates duplicate rows.
+
+Known limits: the private address check does not defend against DNS rebinding, and jobs run inside the web process rather than a separate worker queue.
 
 ## Local setup
 
@@ -92,6 +119,17 @@ Use `next_offset` for the next request until `has_more` is `false`. The API
 limits each response to 100 quotes, so a client never has to download an
 unbounded response.
 
+## Tests
+
+The tests need a disposable PostgreSQL database. **They delete its tables.**
+
+```bash
+docker run -d --name test-db -e POSTGRES_PASSWORD=postgres -p 5433:5432 postgres:16
+pip install -r requirements-dev.txt
+playwright install chromium
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/postgres pytest --cov=.
+```
+
 ## Docker
 
 Build and run the image with a local `.env` file:
@@ -124,3 +162,5 @@ Do not commit `.env`. Only `.env.example` belongs in the repository.
 - `database.py`: PostgreSQL pool, schema, quotes, and scrape jobs
 - `models.py`: Pydantic validation and scrape request models
 - `scraper.py`: configurable Playwright scraping and database inserts
+- `urlsafety.py`: blocks private network targets
+- `tests/`: API, scraper and helper tests

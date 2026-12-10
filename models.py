@@ -4,8 +4,8 @@ from pydantic import AnyHttpUrl, BaseModel, Field
 
 
 class QuoteItem(BaseModel):
-    quote: str
-    by: str
+    quote: str = Field(min_length=1)
+    by: str = Field(min_length=1)
     tags: List[str]
 
 

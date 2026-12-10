@@ -1,11 +1,19 @@
 from contextlib import asynccontextmanager
 import asyncio
 import hmac
+import logging
 
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Path, Query
 import uvicorn
 
-from config import DATABASE_URL, HOST, PORT, SCRAPE_API_KEY, SCRAPE_PAGES
+from config import (
+    ALLOW_PRIVATE_TARGETS,
+    DATABASE_URL,
+    HOST,
+    PORT,
+    SCRAPE_API_KEY,
+    SCRAPE_PAGES,
+)
 from database import (
     create_db_pool,
     create_scrape_job,
@@ -16,6 +24,12 @@ from database import (
 )
 from models import ScrapeRequest
 from scraper import run_scraper_task
+from urlsafety import is_public_url
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -35,9 +49,15 @@ async def lifespan(app: FastAPI):
             pass
     await app.state.db_pool.close()
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(
+    title="Quote Scraper API",
+    description="Scrapes JavaScript-rendered pages with Playwright and stores the results in PostgreSQL.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 
-@app.get("/")
+
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {
         "message": "Welcome to the Quote Scraper API",
@@ -45,13 +65,15 @@ async def root():
         "documentation": "/docs",
         "endpoints": {
             "health_check": "/health",
-            "fetch_quotes": "/api/quotes"
+            "fetch_quotes": "/api/quotes",
+            "start_scrape": "/api/scrape/quotes",
+            "scrape_job": "/api/scrape/jobs/{job_id}"
         }
     }
 
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health_check():
     try:
         await database_is_ready(app.state.db_pool)
@@ -63,7 +85,7 @@ async def health_check():
 @app.get("/api/quotes")
 async def get_quotes(
     limit: int = Query(default=50, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
 ):
     quotes, total = await fetch_quotes(app.state.db_pool, limit, offset)
 
@@ -89,8 +111,16 @@ async def trigger_scrape(
             detail="Scraping is not configured with an API key.",
         )
 
-    if api_key is None or not hmac.compare_digest(api_key, SCRAPE_API_KEY):
+    if api_key is None or not hmac.compare_digest(
+        api_key.encode(), SCRAPE_API_KEY.encode()
+    ):
         raise HTTPException(status_code=401, detail="Invalid API key.")
+
+    if not ALLOW_PRIVATE_TARGETS and not await is_public_url(str(request.target_url)):
+        raise HTTPException(
+            status_code=400,
+            detail="target_url must resolve to a public address.",
+        )
 
     pages = request.pages or SCRAPE_PAGES
     job_id, active_job_id = await create_scrape_job(
@@ -124,7 +154,7 @@ async def trigger_scrape(
 
 
 @app.get("/api/scrape/jobs/{job_id}")
-async def get_scrape_job(job_id: int):
+async def get_scrape_job(job_id: int = Path(ge=1, le=2_147_483_647)):
     job = await fetch_scrape_job(app.state.db_pool, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Scrape job not found.")

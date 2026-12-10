@@ -1,17 +1,22 @@
+import logging
+
 import asyncpg
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 from pydantic import ValidationError
 
+from config import ALLOW_PRIVATE_TARGETS
 from database import claim_scrape_job, update_scrape_job
 from models import QuoteItem
+from urlsafety import is_public_url
+
+logger = logging.getLogger(__name__)
 
 
 async def run_scraper_task(
     db_pool: asyncpg.Pool,
     job_id: int,
 ) -> None:
-    browser = None
     pages_completed = 0
     items_inserted = 0
     stopped_reason = "requested_page_limit"
@@ -38,6 +43,10 @@ async def run_scraper_task(
                 page_url = f"{target_url.rstrip('/')}/page/{page_number}"
                 response = await page.goto(page_url, wait_until="domcontentloaded")
 
+                # A public URL can redirect to a private one, so check again.
+                if not ALLOW_PRIVATE_TARGETS and not await is_public_url(page.url):
+                    raise RuntimeError("Target redirected to a non-public address.")
+
                 if response is not None and response.status == 404:
                     if pages_completed == 0:
                         raise RuntimeError(
@@ -45,7 +54,7 @@ async def run_scraper_task(
                             "Check target_url and pagination format."
                         )
                     stopped_reason = "page_not_found"
-                    print(f"Page {page_number} was not found; stopping pagination.")
+                    logger.info("Job %s: page %s not found, stopping", job_id, page_number)
                     break
 
                 if response is not None and response.status >= 400:
@@ -62,14 +71,22 @@ async def run_scraper_task(
                             "Check target_url and selectors."
                         )
                     stopped_reason = "empty_page"
-                    print(f"No cards found on page {page_number}; stopping pagination.")
+                    logger.info("Job %s: page %s is empty, stopping", job_id, page_number)
                     break
 
                 quote_cards = page.locator(card_selector)
+                valid_items = 0
 
                 async with db_pool.acquire() as connection:
                     for index in range(await quote_cards.count()):
                         quote_card = quote_cards.nth(index)
+                        # Skip incomplete cards instead of waiting for a timeout.
+                        if (
+                            await quote_card.locator(quote_selector).count() != 1
+                            or await quote_card.locator(author_selector).count() != 1
+                        ):
+                            logger.warning("Job %s: skipped incomplete card", job_id)
+                            continue
                         content = {
                             "quote": await quote_card.locator(quote_selector).inner_text(),
                             "by": await quote_card.locator(author_selector).inner_text(),
@@ -79,9 +96,10 @@ async def run_scraper_task(
                         try:
                             quote_item = QuoteItem.model_validate(content)
                         except ValidationError as error:
-                            print(f"Invalid quote: {error.errors()}")
+                            logger.warning("Job %s: invalid quote: %s", job_id, error.errors())
                             continue
 
+                        valid_items += 1
                         inserted_id = await connection.fetchval(
                             """
                             INSERT INTO quotes (quote, author, tags)
@@ -96,6 +114,11 @@ async def run_scraper_task(
 
                         if inserted_id is not None:
                             items_inserted += 1
+
+                if valid_items == 0 and pages_completed == 0:
+                    raise RuntimeError(
+                        "Cards found but none had a quote and author. Check selectors."
+                    )
 
                 pages_completed += 1
                 await update_scrape_job(
@@ -114,7 +137,12 @@ async def run_scraper_task(
             items_inserted,
             stopped_reason=stopped_reason,
         )
-        print(f"Scraping completed: {pages_completed} pages")
+        logger.info(
+            "Job %s completed: %s pages, %s new items",
+            job_id,
+            pages_completed,
+            items_inserted,
+        )
 
     except Exception as error:
         error_message = str(error)[:1000]
@@ -127,7 +155,4 @@ async def run_scraper_task(
             error_message,
             stopped_reason="error",
         )
-        print(f"Scraping failed: {error_message}")
-    finally:
-        if browser is not None:
-            await browser.close()
+        logger.error("Job %s failed: %s", job_id, error_message)

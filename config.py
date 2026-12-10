@@ -19,3 +19,5 @@ HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 SCRAPE_PAGES = int(os.getenv("SCRAPE_PAGES", "5"))
 SCRAPE_API_KEY = os.getenv("SCRAPE_API_KEY")
+# Only for local development and tests: lets the scraper visit private addresses.
+ALLOW_PRIVATE_TARGETS = os.getenv("ALLOW_PRIVATE_TARGETS", "false").lower() == "true"
